@@ -1,0 +1,15 @@
+{
+  "name": "hestia-discord-bot-test",
+  "version": "1.0.0",
+  "description": "Test Discord bot for HestiaCP",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js"
+  },
+  "dependencies": {
+    "discord.js": "^14.14.1",
+    "dotenv": "^16.4.5"
+  },
+  "author": "arsek_dev",
+  "license": "ISC"
+}

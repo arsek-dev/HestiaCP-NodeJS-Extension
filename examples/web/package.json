@@ -1,0 +1,11 @@
+{
+  "name": "hestia-sysinfo-test",
+  "version": "1.0.0",
+  "description": "Test app for HestiaCP",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "author": "arsek_dev",
+  "license": "ISC"
+}
