@@ -1,5 +1,7 @@
 #!/bin/bash
 
+set -euo pipefail
+
 user=$1
 domain=$2
 ip=$3
@@ -8,47 +10,62 @@ docroot=$5
 
 nodeDir="$home/$user/web/$domain/nodeapp"
 mkdir -p "$nodeDir"
-chown -R $user:$user "$nodeDir"
 
 nvmDir="/opt/nvm"
 export NVM_DIR=$nvmDir
-. "$NVM_DIR/nvm.sh"
+if [ -f "$NVM_DIR/nvm.sh" ]; then
+    . "$NVM_DIR/nvm.sh"
+else
+    echo "Error: NVM not found at $NVM_DIR"
+    exit 1
+fi
 
 nodeVersion="20"
 
 if [ -f "$nodeDir/.nvmrc" ]; then
-    nodeVersion=$(cat "$nodeDir/.nvmrc" | tr -d ' \n')
+    nodeVersion=$(tr -d ' \n\r' < "$nodeDir/.nvmrc")
 elif [ -f "$nodeDir/.node-version" ]; then
-    nodeVersion=$(cat "$nodeDir/.node-version" | tr -d ' \n')
+    nodeVersion=$(tr -d ' \n\r' < "$nodeDir/.node-version")
 fi
 
 echo "Using Node version: $nodeVersion"
-nvm install $nodeVersion
+nvm install "$nodeVersion"
 chmod -R 755 /opt/nvm
 
-nodeInterpreter="/opt/nvm/versions/node/$(nvm version $nodeVersion)/bin/node"
-npmInterpreter="/opt/nvm/versions/node/$(nvm version $nodeVersion)/bin/npm"
+exactVersion=$(nvm current)
+nodeInterpreter="/opt/nvm/versions/node/$exactVersion/bin/node"
+npmInterpreter="/opt/nvm/versions/node/$exactVersion/bin/npm"
 
-if [ ! -d "$nodeDir/node_modules" ] && [ -f "$nodeDir/package.json" ]; then
-    echo "Installing modules..."
-    runuser -l $user -c ". /etc/profile.d/nvm.sh && cd $nodeDir && $npmInterpreter install"
-fi
+chown -R "$user:$user" "$nodeDir"
 
-package="$nodeDir/package.json"
-if [ -f "$package" ]; then
-    mainScript=$($nodeInterpreter -e "console.log(require('$package').main || 'src/index.js')")
-    scriptName=$($nodeInterpreter -e "console.log(require('$package').name || '$domain-app')")
-else
-    mainScript="src/index.js"
-    scriptName="$domain-app"
-fi
+runuser -l "$user" -c '
+    export NVM_DIR="/opt/nvm"
+    [ -s "$NVM_DIR/nvm.sh" ] && \. "$NVM_DIR/nvm.sh"
+    
+    cd '"$nodeDir"'
 
-pmPath="$nodeDir/$mainScript"
+    if [ ! -d "node_modules" ] && [ -f "package.json" ]; then
+        echo "Installing modules..."
+        '"$npmInterpreter"' install
+    fi
 
-rm -f "$nodeDir/app.sock"
-runuser -l $user -c ". /etc/profile.d/nvm.sh && pm2 del $scriptName 2>/dev/null || true"
+    if [ -f "package.json" ]; then
+        mainScript=$('"$nodeInterpreter"' -e "console.log(require('./package.json').main || 'src/index.js')")
+        scriptName=$('"$nodeInterpreter"' -e "console.log(require('./package.json').name || '"$domain"'-app')")
+    else
+        mainScript="src/index.js"
+        scriptName="'"$domain"'-app"
+    fi
 
-runuser -l $user -c ". /etc/profile.d/nvm.sh && cd $nodeDir && PORT=$nodeDir/app.sock NODE_ENV=production pm2 start $pmPath --name $scriptName --interpreter $nodeInterpreter"
+    pmPath="'"$nodeDir"'/$mainScript"
+
+    if ! command -v pm2 &> /dev/null; then
+        npm install -g pm2 || true
+    fi
+
+    pm2 del "$scriptName" 2>/dev/null || true
+    PORT="'"$nodeDir"'/app.sock" NODE_ENV=production pm2 start "$pmPath" --name "$scriptName" --interpreter "'"$nodeInterpreter"'"
+'
 
 echo "Waiting for the application to create app.sock..."
 
@@ -57,6 +74,11 @@ for i in {1..15}; do
     if [ -S "$nodeDir/app.sock" ]; then
         echo "Web application detected! Setting permissions for app.sock (Attempt $i)"
         chmod 777 "$nodeDir/app.sock"
+        if getent group www-data >/dev/null; then
+            chown "$user:www-data" "$nodeDir/app.sock"
+        else
+            chown "$user" "$nodeDir/app.sock"
+        fi
         socket_found=true
         break
     fi
@@ -65,6 +87,12 @@ done
 
 if [ "$socket_found" = false ]; then
     echo "Warning: No socket file created after 15 seconds."
-    echo "If this is a Discord bot, it is running in the background successfully."
-    echo "If this is a Web App, it might have crashed. Check logs via SSH: pm2 logs $scriptName"
+    echo "Make sure your Node.js app listens to process.env.PORT (Unix socket) rather than a port number!"
+    
+    if [ -f "$nodeDir/package.json" ]; then
+        hintName=$("$nodeInterpreter" -e "console.log(require('$nodeDir/package.json').name || '$domain-app')")
+    else
+        hintName="$domain-app"
+    fi
+    echo "Check logs via SSH: pm2 logs $hintName"
 fi
