@@ -1,109 +1,125 @@
 #!/bin/bash
 
-set -euo pipefail
+USER_NAME="$1"
+DOMAIN="$2"
+IP="$3"
+HOME_DIR="$4"
+DOCROOT="$5"
 
-user=$1
-domain=$2
-ip=$3
-home=$4
-docroot=$5
+NODE_DIR="$HOME_DIR/$USER_NAME/web/$DOMAIN/nodeapp"
+NVM_DIR="/opt/nvm"
 
-nodeDir="$home/$user/web/$domain/nodeapp"
-mkdir -p "$nodeDir"
+if [ ! -d "$NODE_DIR" ]; then
+    mkdir -p "$NODE_DIR"
+    chown -R "$USER_NAME:$USER_NAME" "$NODE_DIR"
+fi
 
-nvmDir="/opt/nvm"
-export NVM_DIR=$nvmDir
-if [ -f "$NVM_DIR/nvm.sh" ]; then
+export NVM_DIR
+if [ -s "$NVM_DIR/nvm.sh" ]; then
     . "$NVM_DIR/nvm.sh"
 else
-    echo "Error: NVM not found at $NVM_DIR"
+    echo "Error: NVM is not installed in $NVM_DIR"
     exit 1
 fi
 
-nodeVersion="20"
-
-if [ -f "$nodeDir/.nvmrc" ]; then
-    nodeVersion=$(tr -d ' \n\r' < "$nodeDir/.nvmrc")
-elif [ -f "$nodeDir/.node-version" ]; then
-    nodeVersion=$(tr -d ' \n\r' < "$nodeDir/.node-version")
+NODE_VERSION="20"
+if [ -f "$NODE_DIR/.nvmrc" ]; then
+    NODE_VERSION=$(tr -d ' \n' < "$NODE_DIR/.nvmrc")
+elif [ -f "$NODE_DIR/.node-version" ]; then
+    NODE_VERSION=$(tr -d ' \n' < "$NODE_DIR/.node-version")
 fi
 
-echo "Using Node version: $nodeVersion"
-nvm install "$nodeVersion"
-chmod -R 755 /opt/nvm
+echo "Using Node.js version: $NODE_VERSION"
 
-exactVersion=$(nvm current)
-nodeInterpreter="/opt/nvm/versions/node/$exactVersion/bin/node"
-npmInterpreter="/opt/nvm/versions/node/$exactVersion/bin/npm"
-
-chown -R "$user:$user" "$nodeDir"
-
-runuser -l "$user" -c '
-    export NVM_DIR="/opt/nvm"
-    [ -s "$NVM_DIR/nvm.sh" ] && \. "$NVM_DIR/nvm.sh"
-    
-    cd '"$nodeDir"'
-
-    if [ ! -d "node_modules" ] && [ -f "package.json" ]; then
-        echo "Installing modules..."
-        '"$npmInterpreter"' install
-    fi
-
-    if [ -f "package.json" ]; then
-        mainScript=$('"$nodeInterpreter"' -e "console.log(require('./package.json').main || 'src/index.js')")
-        scriptName=$('"$nodeInterpreter"' -e "console.log(require('./package.json').name || '"$domain"'-app')")
-    else
-        mainScript="src/index.js"
-        scriptName="'"$domain"'-app"
-    fi
-
-    pmPath="'"$nodeDir"'/$mainScript"
-
-    if ! command -v pm2 &> /dev/null; then
-        npm install -g pm2 || true
-    fi
-
-    pm2 del "$scriptName" 2>/dev/null || true
-    PORT="'"$nodeDir"'/app.sock" NODE_ENV=production pm2 start "$pmPath" --name "$scriptName" --interpreter "'"$nodeInterpreter"'"
-
-    pm2 save
-'
-
-echo "Configuring PM2 systemd service for user: $user..."
-env PATH=$PATH:/opt/nvm/versions/node/$exactVersion/bin pm2 startup systemd -u "$user" --hp "$home/$user"
-
-if [ -f "/etc/systemd/system/pm2-$user.service" ]; then
-    systemctl daemon-reload
-    systemctl enable "pm2-$user"
-    systemctl start "pm2-$user"
+if ! nvm ls "$NODE_VERSION" > /dev/null 2>&1; then
+    nvm install "$NODE_VERSION"
+    chmod -R 755 "$NVM_DIR/versions/node/"
 fi
 
-echo "Waiting for the application to create app.sock..."
+nvm use "$NODE_VERSION" > /dev/null
 
-socket_found=false
-for i in {1..15}; do
-    if [ -S "$nodeDir/app.sock" ]; then
-        echo "Web application detected! Setting permissions for app.sock (Attempt $i)"
-        chmod 777 "$nodeDir/app.sock"
-        if getent group www-data >/dev/null; then
-            chown "$user:www-data" "$nodeDir/app.sock"
-        else
-            chown "$user" "$nodeDir/app.sock"
-        fi
-        socket_found=true
-        break
-    fi
-    sleep 1
-done
+NODE_INTERPRETER="$(nvm which "$NODE_VERSION")"
+NPM_INTERPRETER="$(dirname "$NODE_INTERPRETER")/npm"
+PM2_PATH="$(dirname "$NODE_INTERPRETER")/pm2"
 
-if [ "$socket_found" = false ]; then
-    echo "Warning: No socket file created after 15 seconds."
-    echo "Make sure your Node.js app listens to process.env.PORT (Unix socket) rather than a port number!"
-    
-    if [ -f "$nodeDir/package.json" ]; then
-        hintName=$("$nodeInterpreter" -e "console.log(require('$nodeDir/package.json').name || '$domain-app')")
-    else
-        hintName="$domain-app"
-    fi
-    echo "Check logs via SSH: pm2 logs $hintName"
+if [ ! -f "$PM2_PATH" ]; then
+    runuser -l "$USER_NAME" -c ". /etc/profile.d/nvm.sh && nvm use $NODE_VERSION && npm install -g pm2"
 fi
+
+if [ ! -d "$NODE_DIR/node_modules" ] && [ -f "$NODE_DIR/package.json" ]; then
+    echo "Installing npm modules..."
+    runuser -l "$USER_NAME" -c ". /etc/profile.d/nvm.sh && cd \"$NODE_DIR\" && \"$NPM_INTERPRETER\" install --production"
+fi
+
+PACKAGE_FILE="$NODE_DIR/package.json"
+if [ -f "$PACKAGE_FILE" ]; then
+    MAIN_SCRIPT=$("$NODE_INTERPRETER" -e "try { console.log(require('$PACKAGE_FILE').main || 'src/index.js') } catch(e) { console.log('src/index.js') }")
+    SCRIPT_NAME=$("$NODE_INTERPRETER" -e "try { console.log(require('$PACKAGE_FILE').name || '$DOMAIN-app') } catch(e) { console.log('$DOMAIN-app') }")
+else
+    MAIN_SCRIPT="src/index.js"
+    SCRIPT_NAME="$DOMAIN-app"
+fi
+
+PM_PATH="$NODE_DIR/$MAIN_SCRIPT"
+
+WRAPPER_FILE="$NODE_DIR/.hestia-wrapper.cjs"
+
+cat << 'EOF' > "$WRAPPER_FILE"
+const fs = require('fs');
+const path = require('path');
+
+const sockPath = process.env.PORT;
+const mainScript = process.env.HESTIA_APP_MAIN;
+
+if (sockPath && fs.existsSync(sockPath)) {
+    try {
+        fs.unlinkSync(sockPath);
+        console.log(`[HestiaCP] Cleaned up stale socket: ${sockPath}`);
+    } catch (e) {
+        console.error(`[HestiaCP] Failed to clean socket:`, e.message);
+    }
+}
+
+const net = require('net');
+const originalListen = net.Server.prototype.listen;
+
+net.Server.prototype.listen = function(...args) {
+    this.once('listening', () => {
+        if (sockPath && fs.existsSync(sockPath)) {
+            try {
+                fs.chmodSync(sockPath, '0777');
+                console.log(`[HestiaCP] Granted 0777 permissions to socket`);
+            } catch (e) {
+                console.error(`[HestiaCP] Failed to set permissions:`, e.message);
+            }
+        }
+    });
+    return originalListen.apply(this, args);
+};
+
+const appPath = path.resolve(__dirname, mainScript);
+try {
+    require(appPath);
+} catch (err) {
+    if (err.code === 'ERR_REQUIRE_ESM') {
+        import('file://' + appPath).catch(e => console.error('[HestiaCP] ESM Load Error:', e));
+    } else {
+        console.error('[HestiaCP] App Load Error:', err);
+    }
+}
+EOF
+
+chown "$USER_NAME:$USER_NAME" "$WRAPPER_FILE"
+
+echo "Restarting PM2 process: $SCRIPT_NAME"
+runuser -l "$USER_NAME" -c ". /etc/profile.d/nvm.sh && pm2 delete \"$SCRIPT_NAME\" >/dev/null 2>&1 || true"
+
+runuser -l "$USER_NAME" -c ". /etc/profile.d/nvm.sh && cd \"$NODE_DIR\" && PORT=\"$NODE_DIR/app.sock\" NODE_ENV=production HESTIA_APP_MAIN=\"$MAIN_SCRIPT\" pm2 start \"$WRAPPER_FILE\" --name \"$SCRIPT_NAME\" --interpreter \"$NODE_INTERPRETER\""
+
+if ! systemctl is-enabled "pm2-$USER_NAME.service" > /dev/null 2>&1; then
+    echo "Configuring PM2 to start on boot for user $USER_NAME..."
+    env PATH=$PATH:"$(dirname "$NODE_INTERPRETER")" "$PM2_PATH" startup systemd -u "$USER_NAME" --hp "$HOME_DIR/$USER_NAME"
+fi
+runuser -l "$USER_NAME" -c ". /etc/profile.d/nvm.sh && pm2 save >/dev/null 2>&1"
+
+echo "Deployment completed via HestiaCP Wrapper."

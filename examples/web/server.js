@@ -1,10 +1,10 @@
-const http = require('http');
-const os = require('os');
+const http = require("http");
+const os = require("os");
 
 const server = http.createServer((req, res) => {
-    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+  res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
 
-    const html = `
+  const html = `
     <!DOCTYPE html>
     <html lang="ru">
     <head>
@@ -38,12 +38,12 @@ const server = http.createServer((req, res) => {
     </body>
     </html>
     `;
-    
-    res.end(html);
+
+  res.end(html);
 });
 
 const PORT = process.env.PORT || 3000;
 
 server.listen(PORT, () => {
-    console.log(`Test app is running on: \${PORT}`);
+  console.log(`Test app is running on: ${PORT}`);
 });

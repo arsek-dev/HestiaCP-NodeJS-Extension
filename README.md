@@ -3,10 +3,11 @@
 A robust extension for HestiaCP that allows you to seamlessly host Node.js web applications and background workers (like Discord bots) directly from the control panel. It uses PM2 for process management and Nginx Unix sockets for lightning-fast reverse proxying.
 
 ## 🚀 Features
-* Automatic Node.js (via NVM) and PM2 installation.
-* Zero-downtime restarts and automatic dependency installation (`npm install`).
-* Nginx reverse proxy via Unix sockets (no port conflicts).
-* Support for both Web Applications and background scripts (Discord bots).
+
+- Automatic Node.js (via NVM) and PM2 installation.
+- Zero-downtime restarts and automatic dependency installation (`npm install`).
+- Nginx reverse proxy via Unix sockets (no port conflicts).
+- Support for both Web Applications and background scripts (Discord bots).
 
 ---
 
@@ -15,34 +16,34 @@ A robust extension for HestiaCP that allows you to seamlessly host Node.js web a
 To install this extension on your HestiaCP server, you need to connect as the `root` user.
 
 1. **Connect to your server via SSH as root:**
+
 ```bash
 ssh root@your_server_ip
 ```
 
-
 2. **Clone this repository:**
+
 ```bash
 git clone https://github.com/arsek-dev/HestiaCP-NodeJS-Extension
 cd HestiaCP-NodeJS-Extension
 
 ```
 
-
 3. **Make the scripts executable:**
+
 ```bash
 chmod +x install.sh NodeJS.sh
 
 ```
 
-
 4. **Run the installer:**
+
 ```bash
 ./install.sh
 
 ```
 
-
-*The script will install NVM, Node.js (LTS), PM2 globally, and copy the necessary Nginx templates to the HestiaCP system directory.*
+_The script will install NVM, Node.js (LTS), PM2 globally, and copy the necessary Nginx templates to the HestiaCP system directory._
 
 ---
 
@@ -67,13 +68,13 @@ Follow these exact steps to deploy your Node.js application or bot:
 1. Go to the **WEB** section in HestiaCP and edit your target domain.
 2. Under **Advanced Options**, change the **Web Template NGINX** (or Proxy Template) to `NodeJS`.
 3. Click **Save**.
-*(This triggers the script for the first time and automatically creates the required `/nodeapp` folder).*
+   _(This triggers the script for the first time and automatically creates the required `/nodeapp` folder)._
 
 ### Step 2: Upload Your Files
 
 Upload your project files (including `package.json`) to the newly created directory. It is highly recommended to use SFTP logged in as the **domain user** (not root!) to prevent permission issues.
 
-* **Upload Path:** `/home/<user>/web/<domain>/nodeapp/`
+- **Upload Path:** `/home/<user>/web/<domain>/nodeapp/`
 
 ### Step 3: Trigger the Deployment
 
@@ -83,7 +84,7 @@ To start your application, you need to trigger the HestiaCP rebuild process:
 2. Change the **Web Template NGINX** back to `default` and click **Save**.
 3. Edit the domain one more time, change the template back to **`NodeJS`**, and click **Save**.
 
-*The script will now read your `package.json`, install missing dependencies, and launch your app via PM2.*
+_The script will now read your `package.json`, install missing dependencies, and launch your app via PM2._
 
 ---
 
@@ -98,7 +99,6 @@ The script relies on your `package.json` to know what to run. Make sure you defi
   "name": "my-awesome-app",
   "main": "server.js"
 }
-
 ```
 
 ### 2. Handling the PORT (For Web Apps Only)
@@ -109,9 +109,8 @@ If you are hosting a web application, Nginx will pass traffic through a Unix soc
 const PORT = process.env.PORT || 3000;
 
 server.listen(PORT, () => {
-    console.log(`App is running on: ${PORT}`);
+  console.log(`App is running on: ${PORT}`);
 });
-
 ```
 
 ### 3. Background Scripts (Discord Bots)
