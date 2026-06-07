@@ -65,7 +65,18 @@ runuser -l "$user" -c '
 
     pm2 del "$scriptName" 2>/dev/null || true
     PORT="'"$nodeDir"'/app.sock" NODE_ENV=production pm2 start "$pmPath" --name "$scriptName" --interpreter "'"$nodeInterpreter"'"
+
+    pm2 save
 '
+
+echo "Configuring PM2 systemd service for user: $user..."
+env PATH=$PATH:/opt/nvm/versions/node/$exactVersion/bin pm2 startup systemd -u "$user" --hp "$home/$user"
+
+if [ -f "/etc/systemd/system/pm2-$user.service" ]; then
+    systemctl daemon-reload
+    systemctl enable "pm2-$user"
+    systemctl start "pm2-$user"
+fi
 
 echo "Waiting for the application to create app.sock..."
 

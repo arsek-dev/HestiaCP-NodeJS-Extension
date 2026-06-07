@@ -1,0 +1,52 @@
+#!/bin/bash
+
+set -euo pipefail
+
+user=$1
+domain=$2
+ip=$3
+home=$4
+docroot=$5
+
+nodeDir="$home/$user/web/$domain/nodeapp"
+nvmDir="/opt/nvm"
+
+export NVM_DIR=$nvmDir
+if [ -f "$NVM_DIR/nvm.sh" ]; then
+    . "$NVM_DIR/nvm.sh"
+    exactVersion=$(nvm current)
+    
+    if [ -f "$nodeDir/package.json" ]; then
+        nodeInterpreter="/opt/nvm/versions/node/$exactVersion/bin/node"
+        scriptName=$($nodeInterpreter -e "console.log(require('$nodeDir/package.json').name || '$domain-app')")
+    else
+        scriptName="$domain-app"
+    fi
+
+    runuser -l "$user" -c "
+        export NVM_DIR='/opt/nvm'
+        [ -s '\$NVM_DIR/nvm.sh' ] && \. '\$NVM_DIR/nvm.sh'
+        pm2 del '$scriptName' 2>/dev/null || true
+        pm2 save
+    "
+fi
+
+leftover_apps=$(runuser -l "$user" -c "
+    export NVM_DIR='/opt/nvm'
+    [ -s '\$NVM_DIR/nvm.sh' ] && \. '\$NVM_DIR/nvm.sh'
+    pm2 jlist 2>/dev/null | grep -o '\"name\"' | wc -l
+")
+
+if [ "${leftover_apps:-0}" -eq 0 ]; then
+    echo "No Node.js apps left for user $user. Removing PM2 systemd service..."
+    
+    env PATH=$PATH:/opt/nvm/versions/node/$exactVersion/bin pm2 unstartup systemd -u "$user" --hp "$home/$user" || true
+    
+    if [ -f "/etc/systemd/system/pm2-$user.service" ]; then
+        systemctl disable "pm2-$user" || true
+        rm -f "/etc/systemd/system/pm2-$user.service"
+        systemctl daemon-reload
+    fi
+fi
+
+echo "NodeJS template cleanup completed for $domain."
